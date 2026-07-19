@@ -1,10 +1,10 @@
-use glyphon::{Color, FontSystem};
+use glyphon::{Color, FontSystem, TextArea};
 use instant::Instant;
 use nalgebra::Vector2;
 use wgpu::RenderPass;
 use winit::event::{ElementState, KeyEvent, MouseButton};
 use getset::{Getters, MutGetters, Setters, WithSetters};
-use crate::plantain::{elements::{screen::UiLayer, uianim::DynValue}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
+use crate::plantain::{elements::{screen::{DrawInfo, UiLayer}, uianim::DynValue}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 use std::any::Any;
 
 pub struct Timer {
@@ -36,7 +36,7 @@ impl Timer {
 }
 
 pub trait UiElement {
-    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, is_focused: bool);
+    fn draw<'a>(&'a mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>);
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     
@@ -60,9 +60,9 @@ pub enum EventProcessResult {
 }
 
 pub trait InputElement: UiElement {
-    fn key_event(&mut self, event: &KeyEvent, is_focused: bool, font_system: &mut FontSystem) -> EventProcessResult;
-    fn mouse_event(&mut self, button: &MouseButton, state: &ElementState, is_focused: bool, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> EventProcessResult;
-    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], is_hovered: bool) -> EventProcessResult;
+    fn key_event(&mut self, event: &KeyEvent, draw_info: DrawInfo, font_system: &mut FontSystem) -> EventProcessResult;
+    fn mouse_event(&mut self, button: &MouseButton, state: &ElementState, draw_info: DrawInfo, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> EventProcessResult;
+    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], draw_info: DrawInfo) -> EventProcessResult;
 }
 
 #[derive(Default, Clone, Copy)]
@@ -95,63 +95,67 @@ impl DimD2 {
     pub fn calculate_absolute(&self, reference: [f32; 2]) -> [f32; 2] {
         [self.scale_x * reference[0] + self.offset_x, self.scale_y * reference[1] + self.offset_y]
     }
+    pub fn calculate_absolute_anchored(&self, reference: [f32; 2], anchor: Vector2<f32>, size: [f32; 2]) -> [f32; 2] {
+        [self.scale_x * reference[0] + self.offset_x - anchor.x * size[0], self.scale_y * reference[1] + self.offset_y - anchor.y * size[1]]
+    }
 }
 
-#[derive(Getters, Setters, WithSetters, MutGetters)]
-pub struct ElementDims {
+pub enum UiColor {
+    Uniform([f32; 4]),
+    Gradient([[f32; 4]; 4])
+}
+
+impl UiColor {
+    pub fn nth(&self, n: usize) -> [f32; 4] {
+        match self {
+            UiColor::Gradient(u) => u[n].clone(),
+            UiColor::Uniform(u) => u.clone()
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ElementStyle {
     pub position: DynValue<DimD2>,
     pub size: DynValue<DimD2>,
     pub rotation: DynValue<f32>,
+    pub anchor_point: Vector2<f32>,
     pub layer: UiLayer,
     pub zindex: u32,
+    pub color: DynValue<[f32; 4]>,
+    pub background_color: DynValue<[f32; 4]>,
+    pub border_color: DynValue<[f32; 4]>,
+    pub border_thickness: DynValue<f32>,
+    pub corner_radius: DynValue<[f32; 4]>
 }
 
-impl Default for ElementDims {
+impl Default for ElementStyle {
     fn default() -> Self {
         Self {
             position: DynValue::new(DimD2::default()),
             size: DynValue::new(DimD2::from_offset(200., 200.)),
             rotation: DynValue::new(0.),
             layer: UiLayer::Element,
-            zindex: 0
-        }
-    }
-}
-
-#[derive(Getters, Setters, WithSetters, MutGetters)]
-pub struct ElementDesc {
-    pub color: DynValue<[f32; 4]>,
-    pub background_color: DynValue<[f32; 4]>,
-}
-
-impl Default for ElementDesc {
-    fn default() -> Self {
-        Self {
+            zindex: 0,
+            anchor_point: Vector2::new(0.5, 0.5),
             color: DynValue::new([0.9, 0.9, 0.9, 1.0]),
-            background_color: DynValue::new([0.1, 0.5, 0.1, 1.0])
+            background_color: DynValue::new([0.1, 0.5, 0.1, 1.0]),
+            border_thickness: DynValue::new(5.0),
+            border_color: DynValue::new([0.0, 0.0, 0.0, 1.0]),
+            corner_radius: DynValue::new([4.0, 4.0, 4.0, 4.0])
         }
     }
+}
+
+#[derive(Default)]
+pub struct Style {
+    pub normal: ElementStyle,
+    pub hovered: ElementStyle,
+    pub click: ElementStyle
 }
 
 pub fn convert_01_to_color(n: &[f32; 4]) -> Color {
     Color::rgba((n[0] * 255.0) as u8, (n[1] * 255.0) as u8, (n[2] * 255.0) as u8, (n[3] * 255.0) as u8)
-}
-
-#[derive(Getters, Setters, WithSetters, MutGetters)]
-pub struct Border {
-    pub color: DynValue<[f32; 4]>,
-    pub thickness: DynValue<f32>,
-    pub corner_radius: DynValue<[f32; 4]>
-}
-
-impl Default for Border {
-    fn default() -> Self {
-        Self {
-            thickness: DynValue::new(5.0),
-            color: DynValue::new([0.0, 0.0, 0.0, 1.0]),
-            corner_radius: DynValue::new([4.0, 4.0, 4.0, 4.0])
-        }
-    }
 }
 
 pub fn is_point_in_circle(point: &[f32; 2], origin: [f32; 2], radius: f32) -> bool {

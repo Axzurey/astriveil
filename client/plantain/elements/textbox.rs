@@ -3,7 +3,7 @@ use nalgebra::Vector2;
 use wgpu::{RenderPass, util::DeviceExt};
 use winit::{event::{ElementState, MouseButton}, keyboard::{Key, NamedKey}};
 use getset::{Getters, MutGetters, Setters, WithSetters};
-use crate::plantain::{elements::{element::{Border, ElementDesc, ElementDims, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
+use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 
 #[derive(Getters, Setters, WithSetters, MutGetters)]
 pub struct TextBox {
@@ -13,9 +13,9 @@ pub struct TextBox {
     text_size: f32,
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     line_height: f32,
-    pub border: Border,
-    pub desc: ElementDesc,
-    pub dims: ElementDims,
+    pub style: ElementStyle,
+    pub hover_style: ElementStyle,
+    pub focus_style: ElementStyle,
 
     blink_on: bool,
     blink_timer: Timer,
@@ -29,13 +29,19 @@ pub struct TextBox {
 }
 
 impl TextBox {
+    pub fn set_base_style(&mut self, style: ElementStyle) {
+        self.hover_style = style.clone();
+        self.focus_style = style.clone();
+        self.style = style;
+    }
+    
     pub fn new(font_system: &mut FontSystem) -> Box<Self> {
         let mut buffer = glyphon::Buffer::new(font_system, Metrics::new(12., 14.));
         buffer.set_wrap(font_system, glyphon::Wrap::None);
         Box::new(Self {
-            desc: ElementDesc::default(),
-            dims: ElementDims::default(),
-            border: Border::default(),
+            style: ElementStyle::default(),
+            hover_style: ElementStyle::default(),
+            focus_style: ElementStyle::default(),
             max_text_length: usize::MAX,
             text_size: 12.,
             line_height: 14.,
@@ -46,6 +52,21 @@ impl TextBox {
             editor: Editor::new(buffer),
             multiline: false
         })
+    }
+
+    pub fn get_style(&mut self, draw_info: &DrawInfo) -> &mut ElementStyle {
+        if draw_info.is_focused {
+            &mut self.focus_style
+        }
+        else if draw_info.is_hovered {
+            &mut self.hover_style
+        }
+        else {
+            &mut self.style
+        }
+    }
+    pub fn get_style_ref_flat(&self) -> &ElementStyle {
+        &self.style
     }
 
     fn create_gpu_rect(device: &wgpu::Device, position: &[f32; 2], size: &[f32; 2], color: &[f32; 4], border_color: &[f32; 4], rotation: f32, corners: &[f32; 4], thickness: f32) -> (wgpu::Buffer, wgpu::Buffer, usize) {
@@ -92,8 +113,8 @@ impl TextBox {
 }
 
 impl InputElement for TextBox {
-    fn key_event(&mut self, event: &winit::event::KeyEvent, is_focused: bool, font_system: &mut FontSystem) -> super::element::EventProcessResult {
-        if !is_focused || event.state != ElementState::Pressed {
+    fn key_event(&mut self, event: &winit::event::KeyEvent, draw_info: DrawInfo, font_system: &mut FontSystem) -> super::element::EventProcessResult {
+        if !draw_info.is_focused || event.state != ElementState::Pressed {
             return super::element::EventProcessResult::Nothing;
         }
 
@@ -126,14 +147,16 @@ impl InputElement for TextBox {
             }
         }
     }
-    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], is_hovered: bool) -> super::element::EventProcessResult {
-        let abs_pos = self.dims.position.get().calculate_absolute(screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(screen_dims);
+    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], draw_info: DrawInfo) -> super::element::EventProcessResult {
+        let is_hovered = draw_info.is_hovered;
+        let style = self.get_style(&draw_info);
+        let abs_size = style.size.get().calculate_absolute(screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(screen_dims, style.anchor_point, abs_size);
 
-        let expanded_size = [abs_size[0] + self.border.thickness.get() * 2.0, abs_size[1] + self.border.thickness.get() * 2.0];
+        let expanded_size = [abs_size[0] + style.border_thickness.get() * 2.0, abs_size[1] + style.border_thickness.get() * 2.0];
         let center = [abs_pos[0] + abs_size[0] / 2.0, abs_pos[1] + abs_size[1] / 2.0];
 
-        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *self.dims.rotation.get(), self.border.corner_radius.get());
+        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *style.rotation.get(), style.corner_radius.get());
 
         if inside && is_hovered {
             EventProcessResult::Nothing
@@ -150,18 +173,19 @@ impl InputElement for TextBox {
     }
 
 
-    fn mouse_event(&mut self, button: &winit::event::MouseButton, state: &winit::event::ElementState, is_focused: bool, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> super::element::EventProcessResult {
-        let abs_pos = self.dims.position.get().calculate_absolute(screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(screen_dims);
+    fn mouse_event(&mut self, button: &winit::event::MouseButton, state: &winit::event::ElementState, draw_info: DrawInfo, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> super::element::EventProcessResult {
+        let style = self.get_style(&draw_info);
+        let abs_size = style.size.get().calculate_absolute(screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(screen_dims, style.anchor_point, abs_size);
 
-        let expanded_size = [abs_size[0] + self.border.thickness.get() * 2.0, abs_size[1] + self.border.thickness.get() * 2.0];
+        let expanded_size = [abs_size[0] + style.border_thickness.get() * 2.0, abs_size[1] + style.border_thickness.get() * 2.0];
         let center = [abs_pos[0] + abs_size[0] / 2.0, abs_pos[1] + abs_size[1] / 2.0];
 
-        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *self.dims.rotation.get(), self.border.corner_radius.get());
+        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *style.rotation.get(), style.corner_radius.get());
 
         if inside && *button == MouseButton::Left && state.is_pressed() {
             super::element::EventProcessResult::Focus
-        } else if !inside && *button == MouseButton::Left && is_focused && state.is_pressed() {
+        } else if !inside && *button == MouseButton::Left && draw_info.is_focused && state.is_pressed() {
             super::element::EventProcessResult::FocusDrop
         } else {
             super::element::EventProcessResult::Nothing
@@ -177,16 +201,31 @@ impl UiElement for TextBox {
         Some(self)
     }
 
-    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, is_focused: bool) {
-        let abs_pos = self.dims.position.get().calculate_absolute(pipeline_refs.screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(pipeline_refs.screen_dims);
+    fn draw<'a>(&'a mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
+        let style = self.get_style(drawinfo);
+        let abs_size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, abs_size);
 
-        // draw background rect
+        {
+            let buff = match self.editor.buffer_ref_mut() {
+                BufferRef::Arc(_) => unreachable!(),
+                BufferRef::Borrowed(_) => unreachable!(),
+                BufferRef::Owned(u) => u
+            };
+            buff.set_wrap(pipeline_refs.font_system, if self.multiline {glyphon::Wrap::WordOrGlyph} else {glyphon::Wrap::None});
+            buff.set_size(pipeline_refs.font_system, Some(abs_size[0]), Some(abs_size[1]));
+            buff.set_metrics(pipeline_refs.font_system, Metrics::new(self.text_size, self.line_height));
+        }
+        self.editor.shape_as_needed(pipeline_refs.font_system, false);
+
+        let style = self.get_style(drawinfo);
         let (vb, ib, il) = Self::create_gpu_rect(
             device, &abs_pos, &abs_size,
-            &self.desc.background_color.get(), &self.border.color.get(),
-            *self.dims.rotation.get(), &self.border.corner_radius.get(), *self.border.thickness.get()
+            &style.background_color.get(), &style.color.get(),
+            *style.rotation.get(), &style.corner_radius.get(), *style.border_thickness.get()
         );
+
+        let text_col = style.color.get().map(|v| (v * 255.0) as u8);
 
         let (text_start, text_end) = match self.text_align_y {
             Align::Center => (
@@ -198,49 +237,19 @@ impl UiElement for TextBox {
 
         let offset_x = self.get_cursor_offset_for_singleline(abs_size);
 
-        let text_col = self.desc.color.get().map(|v| (v * 255.0) as u8);
-        self.editor.shape_as_needed(pipeline_refs.font_system, false);
-        let buff = match self.editor.buffer_ref_mut() {
-            BufferRef::Arc(_) => unreachable!(), //it is not.
-            BufferRef::Borrowed(_) => unreachable!(), //it is not.
-            BufferRef::Owned(u) => u 
-        };
-        buff.set_wrap(pipeline_refs.font_system, if self.multiline {glyphon::Wrap::WordOrGlyph} else {glyphon::Wrap::None});
-        buff.set_size(pipeline_refs.font_system, Some(abs_size[0]), Some(abs_size[1]));
-        buff.set_metrics(pipeline_refs.font_system, Metrics::new(self.text_size, self.line_height));
-
-        let text_area = TextArea {
-            buffer: buff,
-            left: text_start[0] + if self.multiline {0.0} else {offset_x},
-            top: text_start[1],
-            scale: 1.,
-            bounds: TextBounds {
-                left: text_start[0] as i32,
-                top: text_start[1] as i32,
-                right: text_end[0] as i32,
-                bottom: text_end[1] as i32
-            },
-            default_color: Color::rgba(text_col[0], text_col[1], text_col[2], text_col[3]),
-            custom_glyphs: &[]
-        };
-
-        pipeline_refs.text_renderer.prepare(device, queue, pipeline_refs.font_system, pipeline_refs.atlas, pipeline_refs.viewport, [text_area], pipeline_refs.swash_cache).unwrap();
-
         render_pass.set_pipeline(pipeline_refs.color_pipeline);
         Self::draw_rect(render_pass, &vb, &ib, il);
 
-        // blink the cursor
         if self.blink_timer.check() {
             self.blink_on = !self.blink_on;
         }
 
-        if is_focused && self.blink_on {
+        if drawinfo.is_focused && self.blink_on {
             let (cx, cy, csize) = self.get_cursor_info();
 
-            // offset cursor x by scroll_offset to match scrolled text
             let position = [
-                abs_pos[0] + cx + if self.multiline {0.0} else {offset_x}, 
-                abs_pos[1] + cy + self.border.thickness.get()
+                abs_pos[0] + cx + if self.multiline {0.0} else {offset_x},
+                text_start[1] + cy
             ];
             let size = [3.0, csize];
 
@@ -251,13 +260,36 @@ impl UiElement for TextBox {
             );
             Self::draw_rect(render_pass, &vb, &ib, il);
         }
-        pipeline_refs.text_renderer.render(pipeline_refs.atlas, pipeline_refs.viewport, render_pass).unwrap();
+
+        let buff = match self.editor.buffer_ref_mut() {
+            BufferRef::Arc(_) => unreachable!(),
+            BufferRef::Borrowed(_) => unreachable!(),
+            BufferRef::Owned(u) => u
+        };
+
+        let bounds = TextBounds {
+            left: abs_pos[0] as i32,
+            top: abs_pos[1] as i32,
+            right: (abs_pos[0] + abs_size[0]) as i32,
+            bottom: (abs_pos[1] + abs_size[1]) as i32
+        };
+
+        let text_area = TextArea {
+            buffer: buff,
+            left: text_start[0] + if self.multiline {0.0} else {offset_x},
+            top: text_start[1],
+            scale: 1.,
+            bounds,
+            default_color: Color::rgba(text_col[0], text_col[1], text_col[2], text_col[3]),
+            custom_glyphs: &[]
+        };
+        text_areas.push(text_area);
     }
 
     fn as_any(&self) -> &dyn std::any::Any { self }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    fn get_layer(&self) -> &UiLayer { &self.dims.layer }
-    fn get_zindex(&self) -> u32 { self.dims.zindex }
-    fn set_layer(&mut self, layer: UiLayer) { self.dims.layer = layer; }
-    fn set_zindex(&mut self, zindex: u32) { self.dims.zindex = zindex; }
+    fn get_layer(&self) -> &UiLayer { &self.style.layer }
+    fn get_zindex(&self) -> u32 { self.style.zindex }
+    fn set_layer(&mut self, layer: UiLayer) { self.style.layer = layer; }
+    fn set_zindex(&mut self, zindex: u32) { self.style.zindex = zindex; }
 }

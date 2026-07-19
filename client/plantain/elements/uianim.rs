@@ -40,6 +40,7 @@ impl Lerpable for nalgebra::Vector3<f32> {
     }
 }
 
+#[derive(Clone)]
 pub struct DynAnimation<T: Lerpable> {
     origin: T,
     target: T,
@@ -63,9 +64,16 @@ impl<T: Lerpable> DynAnimation<T> {
     }
 }
 
+#[derive(Clone)]
 pub struct DynValue<T: Lerpable> {
     value: T,
     animation: Option<DynAnimation<T>>
+}
+
+impl<T: Lerpable> From<T> for DynValue<T> {
+    fn from(v: T) -> Self {
+        DynValue::new(v)
+    }
 }
 
 impl<T: Lerpable> DynValue<T> {

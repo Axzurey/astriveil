@@ -1,7 +1,8 @@
+use glyphon::TextArea;
 use nalgebra::Vector2;
 use wgpu::{RenderPass, util::DeviceExt};
 
-use crate::plantain::{elements::{element::{InputElement, UiElement}, screen::UiLayer}, render_queue::PipelineRefs, vertices::{image_vertex::ImageVertex, ui_vertex::UiVertex}};
+use crate::plantain::{elements::{element::{InputElement, UiElement}, screen::{DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::{image_vertex::ImageVertex, ui_vertex::UiVertex}};
 
 pub struct ImageFrame {
     //top left for now, but can make align modes
@@ -40,7 +41,7 @@ impl UiElement for ImageFrame {
     fn as_input_element_mut(&mut self) -> Option<&mut dyn InputElement> {
         None
     }
-    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, is_focused: bool) {
+    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea>) {
         let (vertices, indices) = ImageVertex::create_rect(&self.position, &(self.position + self.size), &self.color, self.rotation, &[12., 12., 12., 12.], 1);
 
         let index_length = indices.len();

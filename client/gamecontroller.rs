@@ -5,7 +5,7 @@ use shared::{loaders::{model_bin::ModelBin, texture_bin::TextureBin}, world::ent
 use wgpu::{BackendOptions, CurrentSurfaceTexture, MemoryBudgetThresholds, TextureFormat};
 use winit::{dpi::PhysicalSize, event::{ElementState, KeyEvent, MouseButton}, keyboard::PhysicalKey};
 
-use crate::{gameloop::{entitybin::EntityBin, world::World}, nominal::camera::Camera, plantain::{elements::{element::{DimD2, UiElement}, frame::Frame, image_frame::ImageFrame, screen::{Screen, UiLayer}, text_button::TextButton, textbox::TextBox, textlabel::TextLabel}, render_queue::{UiLayouts, UiRenderQueue}}, renderer::renderer::Renderer};
+use crate::{gameloop::{entitybin::EntityBin, world::World}, nominal::camera::Camera, plantain::{elements::{element::{DimD2, UiElement}, frame::Frame, image_frame::ImageFrame, screen::{Screen, UiEvent, UiLayer}, text_button::TextButton, textbox::TextBox, textlabel::TextLabel}, render_queue::{UiLayouts, UiRenderQueue}, uirecord::UiRecord}, renderer::renderer::Renderer};
 
 struct WorldState {
     pub world: World,
@@ -29,8 +29,6 @@ impl GameState {
         let zim = ZimZam::new(device, model_bin, "zimzam".to_string());
 
         entity_bin.add_entity(zim);
-
-
 
         GameState::InWorld(WorldState {
             world,
@@ -58,7 +56,8 @@ pub struct GameController<'a> {
     ui_renderqueue: UiRenderQueue,
     ui_screen: Screen,
     model_bin: ModelBin,
-    mouse_position: Vector2<f32>
+    mouse_position: Vector2<f32>,
+    ui_record: UiRecord
 }
 
 impl<'a> GameController<'a> {
@@ -154,37 +153,7 @@ impl<'a> GameController<'a> {
 
         let mut ui_renderqueue = UiRenderQueue::new(&device, &queue, uilayouts, surface_format);
 
-        //ui_screen.add_child(Frame::new());
-        //ui_screen.add_child(ImageFrame::new());
-        let mut label = TextBox::new(&mut ui_renderqueue.font_system);
-        label.set_layer(UiLayer::Menu);
-        label.border.corner_radius.set([5., 5., 5., 5.]);
-        label.border.color.set([1., 1., 1., 1.]);
-        label.border.thickness.set(2.);
-        label.dims.position.set(DimD2::from_scale(0.5, 0.5));
-        label.dims.size.set(DimD2::from_offset(320., 54.));
-        label.set_text_size(42.);
-        label.set_line_height(42.);
-        label.set_text_align_x(glyphon::cosmic_text::Align::Left);
-        label.set_text_align_y(glyphon::cosmic_text::Align::Left);
-
-        let mut text = TextLabel::new(&mut ui_renderqueue.font_system);
-        text.set_text("This is text...");
-        text.set_layer(UiLayer::Menu);
-        text.set_text_size(52.0);
-        text.set_line_height(52.0);
-        text.dims.size.set(DimD2::from_offset(300., 95.));
-        text.dims.rotation.animate_to(360., 5.);
-
-        let mut button = TextButton::new(&mut ui_renderqueue.font_system);
-        button.set_text("This a button");
-        button.set_layer(UiLayer::Menu);
-        button.dims.size.set(DimD2::from_offset(380., 75.));
-        button.dims.position.set(DimD2::from_scale(0.6, 0.3));
-
-        ui_screen.add_child(button);
-        ui_screen.add_child(label);
-        ui_screen.add_child(text);
+        let record = UiRecord::new(&mut ui_renderqueue, &mut ui_screen);
 
         Self {
             game_state,
@@ -199,7 +168,8 @@ impl<'a> GameController<'a> {
             ui_renderqueue,
             ui_screen,
             model_bin,
-            mouse_position: Vector2::identity()
+            mouse_position: Vector2::identity(),
+            ui_record: record
         }
     }
 
@@ -207,7 +177,22 @@ impl<'a> GameController<'a> {
         self.mouse_position = pos;
     }
 
+    pub fn handle_ui_events(&mut self) {
+        let events = self.ui_screen.get_events();
+
+        while events.len() > 0 {
+            match events.pop_back().unwrap() {
+                UiEvent::LeftClick(u) => {
+                    println!("Click");
+                },
+                _ => {}
+            }
+        }
+    }
+
     pub fn on_window_update(&mut self, dt: f32) {
+        self.handle_ui_events();
+
         let mut output = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Suboptimal(output) => {
                 self.surface.configure(&self.device, &self.surface_config);

@@ -3,7 +3,7 @@ use nalgebra::Vector2;
 use wgpu::{RenderPass, util::DeviceExt};
 use winit::{event::{ElementState, MouseButton}, keyboard::{Key, NamedKey}};
 use getset::{Getters, MutGetters, Setters, WithSetters};
-use crate::plantain::{elements::{element::{Border, ElementDesc, ElementDims, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
+use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 
 #[derive(Getters, Setters, WithSetters, MutGetters)]
 pub struct TextButton {
@@ -11,25 +11,31 @@ pub struct TextButton {
     text_size: f32,
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     line_height: f32,
-    pub border: Border,
-    pub desc: ElementDesc,
-    pub dims: ElementDims,
-    
+    pub style: ElementStyle,
+    pub hover_style: ElementStyle,
+    pub focus_style: ElementStyle,
+
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     text_align_x: Align,
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     text_align_y: Align,
     text: String,
-    buffer: Buffer
+    buffer: Buffer,
 }
 
 impl TextButton {
+    pub fn set_base_style(&mut self, style: ElementStyle) {
+        self.hover_style = style.clone();
+        self.focus_style = style.clone();
+        self.style = style;
+    }
+    
     pub fn new(font_system: &mut FontSystem) -> Box<Self> {
         let buffer = glyphon::Buffer::new(font_system, Metrics::new(12., 14.));
         Box::new(Self {
-            desc: ElementDesc::default(),
-            dims: ElementDims::default(),
-            border: Border::default(),
+            style: ElementStyle::default(),
+            hover_style: ElementStyle::default(),
+            focus_style: ElementStyle::default(),
             text_size: 12.,
             line_height: 14.,
             text_align_y: Align::Center,
@@ -44,6 +50,20 @@ impl TextButton {
     }
     pub fn get_text(&self) -> &str {
         &self.text
+    }
+    pub fn get_style(&mut self, draw_info: &DrawInfo) -> &mut ElementStyle {
+        if draw_info.is_focused {
+            &mut self.focus_style
+        }
+        else if draw_info.is_hovered {
+            &mut self.hover_style
+        }
+        else {
+            &mut self.style
+        }
+    }
+    pub fn get_style_ref_flat(&self) -> &ElementStyle {
+        &self.style
     }
 
     fn create_gpu_rect(device: &wgpu::Device, position: &[f32; 2], size: &[f32; 2], color: &[f32; 4], border_color: &[f32; 4], rotation: f32, corners: &[f32; 4], thickness: f32) -> (wgpu::Buffer, wgpu::Buffer, usize) {
@@ -71,8 +91,8 @@ impl TextButton {
 }
 
 impl InputElement for TextButton {
-    fn key_event(&mut self, event: &winit::event::KeyEvent, is_focused: bool, font_system: &mut FontSystem) -> super::element::EventProcessResult {
-        if !is_focused || event.state != ElementState::Pressed {
+    fn key_event(&mut self, event: &winit::event::KeyEvent, draw_info: DrawInfo, font_system: &mut FontSystem) -> super::element::EventProcessResult {
+        if !draw_info.is_focused || event.state != ElementState::Pressed {
             return super::element::EventProcessResult::Nothing;
         }
 
@@ -82,14 +102,16 @@ impl InputElement for TextButton {
 
         super::element::EventProcessResult::Nothing
     }
-    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], is_hovered: bool) -> super::element::EventProcessResult {
-        let abs_pos = self.dims.position.get().calculate_absolute(screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(screen_dims);
+    fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], draw_info: DrawInfo) -> super::element::EventProcessResult {
+        let is_hovered = draw_info.is_hovered;
+        let style = self.get_style(&draw_info);
+        let abs_size = style.size.get().calculate_absolute(screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(screen_dims, style.anchor_point, abs_size);
 
-        let expanded_size = [abs_size[0] + self.border.thickness.get() * 2.0, abs_size[1] + self.border.thickness.get() * 2.0];
+        let expanded_size = [abs_size[0] + style.border_thickness.get() * 2.0, abs_size[1] + style.border_thickness.get() * 2.0];
         let center = [abs_pos[0] + abs_size[0] / 2.0, abs_pos[1] + abs_size[1] / 2.0];
 
-        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *self.dims.rotation.get(), self.border.corner_radius.get());
+        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *style.rotation.get(), style.corner_radius.get());
 
         if inside && is_hovered {
             EventProcessResult::Nothing
@@ -105,14 +127,15 @@ impl InputElement for TextButton {
         }
     }
 
-    fn mouse_event(&mut self, button: &winit::event::MouseButton, state: &winit::event::ElementState, is_focused: bool, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> super::element::EventProcessResult {
-        let abs_pos = self.dims.position.get().calculate_absolute(screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(screen_dims);
+    fn mouse_event(&mut self, button: &winit::event::MouseButton, state: &winit::event::ElementState, draw_info: DrawInfo, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> super::element::EventProcessResult {
+        let style = self.get_style(&draw_info);
+        let abs_size = style.size.get().calculate_absolute(screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(screen_dims, style.anchor_point, abs_size);
 
-        let expanded_size = [abs_size[0] + self.border.thickness.get() * 2.0, abs_size[1] + self.border.thickness.get() * 2.0];
+        let expanded_size = [abs_size[0] + style.border_thickness.get() * 2.0, abs_size[1] + style.border_thickness.get() * 2.0];
         let center = [abs_pos[0] + abs_size[0] / 2.0, abs_pos[1] + abs_size[1] / 2.0];
 
-        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *self.dims.rotation.get(), self.border.corner_radius.get());
+        let inside = is_point_in_rect(&[mouse_pos.x, mouse_pos.y], &center, &expanded_size, *style.rotation.get(), style.corner_radius.get());
 
         if inside && *button == MouseButton::Left && state.is_pressed() {
             super::element::EventProcessResult::Sink
@@ -130,16 +153,19 @@ impl UiElement for TextButton {
         Some(self)
     }
 
-    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, is_focused: bool) {
-        let abs_pos = self.dims.position.get().calculate_absolute(pipeline_refs.screen_dims);
-        let abs_size = self.dims.size.get().calculate_absolute(pipeline_refs.screen_dims);
+    fn draw<'a>(&'a mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
+        let style = self.get_style(drawinfo);
+        let abs_size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
+        let abs_pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, abs_size);
 
         // draw background rect
         let (vb, ib, il) = Self::create_gpu_rect(
             device, &abs_pos, &abs_size,
-            &self.desc.background_color.get(), &self.border.color.get(),
-            *self.dims.rotation.get(), &self.border.corner_radius.get(), *self.border.thickness.get()
+            &style.background_color.get(), &style.color.get(),
+            *style.rotation.get(), &style.corner_radius.get(), *style.border_thickness.get()
         );
+
+        let text_col = style.color.get().map(|v| (v * 255.0) as u8);
 
         let (text_start, text_end) = match self.text_align_y {
             Align::Center => (
@@ -149,14 +175,13 @@ impl UiElement for TextButton {
             _ => (abs_pos, [abs_pos[0] + abs_size[0], abs_pos[1] + abs_size[1]])
         };
 
-        let text_col = self.desc.color.get().map(|v| (v * 255.0) as u8);
         let buff = &mut self.buffer;
         buff.set_size(pipeline_refs.font_system, Some(abs_size[0]), Some(abs_size[1]));
         buff.set_metrics(pipeline_refs.font_system, Metrics::new(self.text_size, self.line_height));
         buff.set_text(pipeline_refs.font_system, &self.text, &Attrs::new(), glyphon::Shaping::Advanced, Some(Align::Left));
 
         let text_area = TextArea {
-            buffer: &buff,
+            buffer: buff,
             left: text_start[0],
             top: text_start[1],
             scale: 1.,
@@ -169,18 +194,16 @@ impl UiElement for TextButton {
             default_color: Color::rgba(text_col[0], text_col[1], text_col[2], text_col[3]),
             custom_glyphs: &[]
         };
+        text_areas.push(text_area);
 
-        pipeline_refs.text_renderer.prepare(device, queue, pipeline_refs.font_system, pipeline_refs.atlas, pipeline_refs.viewport, [text_area], pipeline_refs.swash_cache).unwrap();
-        
         render_pass.set_pipeline(pipeline_refs.color_pipeline);
         Self::draw_rect(render_pass, &vb, &ib, il);
-        pipeline_refs.text_renderer.render(pipeline_refs.atlas, pipeline_refs.viewport, render_pass).unwrap();
     }
 
     fn as_any(&self) -> &dyn std::any::Any { self }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    fn get_layer(&self) -> &UiLayer { &self.dims.layer }
-    fn get_zindex(&self) -> u32 { self.dims.zindex }
-    fn set_layer(&mut self, layer: UiLayer) { self.dims.layer = layer; }
-    fn set_zindex(&mut self, zindex: u32) { self.dims.zindex = zindex; }
+    fn get_layer(&self) -> &UiLayer { &self.style.layer }
+    fn get_zindex(&self) -> u32 { self.style.zindex }
+    fn set_layer(&mut self, layer: UiLayer) { self.style.layer = layer; }
+    fn set_zindex(&mut self, zindex: u32) { self.style.zindex = zindex; }
 }

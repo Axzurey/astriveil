@@ -1,14 +1,17 @@
-use std::iter::FilterMap;
+use std::{collections::VecDeque, iter::FilterMap};
 
-use glyphon::FontSystem;
+use glyphon::{FontSystem, TextArea};
 use itertools::Itertools;
 use nalgebra::Vector2;
-use slab::Slab;
+use slotmap::{SlotMap, new_key_type};
 use wgpu::{Buffer, RenderPass, RenderPipeline, util::DeviceExt};
 use winit::event::{ElementState, KeyEvent, MouseButton};
 
 use crate::plantain::{elements::element::{EventProcessResult, InputElement, UiElement}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 
+new_key_type! {
+    pub struct UiID;
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -34,14 +37,29 @@ pub enum UiLayer {
 }
 
 pub struct Screen {
-    children: Slab<Box<dyn UiElement>>,
+    children: SlotMap<UiID, Box<dyn UiElement>>,
     pub width: u32,
     pub height: u32,
     pub cam_buffer: wgpu::Buffer,
     pub cam_bg: wgpu::BindGroup,
     pub cam_bgl: wgpu::BindGroupLayout,
-    pub focused_element: Option<usize>,
-    pub hovered_element: Option<usize>
+    pub focused_element: Option<UiID>,
+    pub hovered_element: Option<UiID>,
+    event_queue: VecDeque<UiEvent>
+}
+
+pub struct DrawInfo {
+    pub is_hovered: bool,
+    pub is_focused: bool,
+}
+
+pub enum UiEvent {
+    HoverStart(UiID),
+    HoverEnd(UiID),
+    FocusStart(UiID),
+    FocusEnd(UiID),
+    LeftClick(UiID),
+    RightClick(UiID),
 }
 
 impl Screen {
@@ -81,14 +99,15 @@ impl Screen {
         });
 
         Self {
-            children: Slab::new(),
+            children: SlotMap::with_key(),
             width,
             height,
             cam_buffer,
             cam_bg: camera_bind_group,
             cam_bgl: camera_bind_group_layout,
             focused_element: None,
-            hovered_element: None
+            hovered_element: None,
+            event_queue: VecDeque::new()
         }
     }
 
@@ -107,22 +126,15 @@ impl Screen {
         );
     }
 
-    pub fn add_child(&mut self, child: Box<dyn UiElement>) -> usize {
+    pub fn add_child(&mut self, child: Box<dyn UiElement>) -> UiID {
         self.children.insert(child)
     }
 
-    pub fn get_child(&mut self, index: usize) -> Option<&Box<dyn UiElement>> {
-        self.children.get(index)
+    pub fn get_child(&mut self, id: UiID) -> Option<&Box<dyn UiElement>> {
+        self.children.get(id)
     }
-    pub fn get_child_mut(&mut self, index: usize) -> Option<&mut Box<dyn UiElement>> {
-        self.children.get_mut(index)
-    }
-
-    pub fn get_children(&self) -> &Slab<Box<dyn UiElement>> {
-        &self.children
-    }
-    pub fn get_children_mut(&mut self) -> &mut Slab<Box<dyn UiElement>> {
-        &mut self.children
+    pub fn get_child_mut(&mut self, id: UiID) -> Option<&mut Box<dyn UiElement>> {
+        self.children.get_mut(id)
     }
     pub fn get_children_of_type<T: UiElement + 'static>(&self) -> impl std::iter::Iterator<Item = &T> {
         self.children.iter().filter_map(|e| e.1.as_any().downcast_ref::<T>())
@@ -143,7 +155,13 @@ impl Screen {
                 let is_focused = if let Some(target) = self.focused_element {
                     target == id
                 } else {false};
-                let res = item.key_event(&event, is_focused, font_system);
+                let is_hovered = if let Some(target) = self.hovered_element {
+                    target == id
+                } else {false};
+                let res = item.key_event(&event, DrawInfo {
+                    is_focused,
+                    is_hovered
+                }, font_system);
                 match res {
                     EventProcessResult::Nothing => {},
                     EventProcessResult::Sink => {
@@ -151,11 +169,13 @@ impl Screen {
                     },
                     EventProcessResult::Focus => {
                         self.focused_element = Some(id);
+                        self.event_queue.push_back(UiEvent::FocusStart(id));
                         return true;
                     },
                     EventProcessResult::FocusDrop => {
                         if is_focused {
                             self.focused_element = None;
+                            self.event_queue.push_back(UiEvent::FocusEnd(id));
                             return true;
                         }
                     },
@@ -176,22 +196,29 @@ impl Screen {
                 .sorted_by(|a, b| a.1.get_zindex().cmp(&b.1.get_zindex()));
             
             for (id, item) in iter {
+                let is_focused = if let Some(target) = self.focused_element {
+                    target == id
+                } else {false};
                 let is_hovered = if let Some(target) = self.hovered_element {
                     target == id
                 } else {false};
-                let res = item.mouse_move(mouse_pos, [self.width as f32, self.height as f32], is_hovered);
+                let res = item.mouse_move(mouse_pos, [self.width as f32, self.height as f32], DrawInfo {
+                    is_focused, is_hovered
+                });
                 match res {
                     EventProcessResult::Nothing => {},
                     EventProcessResult::HoverDrop => {
                         if is_hovered {
                             self.hovered_element = None;
+                            self.event_queue.push_back(UiEvent::HoverStart(id));
                             return true;
                         }
                     },
                     EventProcessResult::HoverTake => {
                         self.hovered_element = Some(id);
+                        self.event_queue.push_back(UiEvent::HoverEnd(id));
                         return true;
-                    }
+                    },
                     _ => {}
                 }
             }
@@ -212,19 +239,39 @@ impl Screen {
                 let is_focused = if let Some(target) = self.focused_element {
                     target == id
                 } else {false};
-                let res = item.mouse_event(button, state, is_focused, [self.width as f32, self.height as f32], mouse_pos);  
+                let is_hovered = if let Some(target) = self.hovered_element {
+                    target == id
+                } else {false};
+                let res = item.mouse_event(button, state, DrawInfo {
+                    is_hovered, is_focused
+                }, [self.width as f32, self.height as f32], mouse_pos);  
                 match res {
                     EventProcessResult::Nothing => {},
                     EventProcessResult::Sink => {
+                        self.focused_element = Some(id);
+                        self.event_queue.push_back(UiEvent::FocusStart(id));
+                        if state.is_pressed() {
+                            match button {
+                                MouseButton::Left => {
+                                    self.event_queue.push_back(UiEvent::LeftClick(id));
+                                },
+                                MouseButton::Right => {
+                                    self.event_queue.push_back(UiEvent::RightClick(id));
+                                },
+                                _ => {}
+                            }
+                        }
                         return true;
                     },
                     EventProcessResult::Focus => {
                         self.focused_element = Some(id);
+                        self.event_queue.push_back(UiEvent::FocusStart(id));
                         return true;
                     },
                     EventProcessResult::FocusDrop => {
                         if is_focused {
                             self.focused_element = None;
+                            self.event_queue.push_back(UiEvent::FocusEnd(id));
                             return true;
                         }
                     },
@@ -236,7 +283,7 @@ impl Screen {
     }
 
     pub fn draw_to_buffers(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs) {
-        println!("Q START");
+        let mut textareas = Vec::new();
         let mut groups = self.children.iter_mut().into_group_map_by(|v| *v.1.get_layer());
         for (layer, elements) in groups.iter_mut().sorted_by(|a, b| a.0.cmp(b.0)) {
             let e = elements.iter_mut()
@@ -245,13 +292,24 @@ impl Screen {
                 let is_focused = if let Some(target) = self.focused_element {
                     target == *id
                 } else {false};
-                println!("Iter.");
+                let is_hovered = if let Some(target) = self.hovered_element {
+                    target == *id
+                } else {false};
                 render_pass.set_bind_group(1, Some(&pipeline_refs.bindgroups.texture_bin.block_texture_bindgroup), &[]);
                 render_pass.set_bind_group(0, Some(&self.cam_bg), &[]);
-                element.draw(device, queue, render_pass, pipeline_refs, is_focused);
-                //TODO i guess we have to accumilate text
+
+                let drawinfo = DrawInfo {
+                    is_focused,
+                    is_hovered,
+                };
+                element.draw(device, queue, render_pass, pipeline_refs, &drawinfo, &mut textareas);
             }
         }
-        println!("Q END");
+        pipeline_refs.text_renderer.prepare(device, queue, pipeline_refs.font_system, pipeline_refs.atlas, pipeline_refs.viewport, textareas, pipeline_refs.swash_cache).unwrap();
+        pipeline_refs.text_renderer.render(pipeline_refs.atlas, pipeline_refs.viewport, render_pass).unwrap();
+    }
+
+    pub fn get_events(&mut self) -> &mut VecDeque<UiEvent> {
+        &mut self.event_queue
     }
 }
