@@ -34,6 +34,15 @@ impl Lerpable for [f32; 4] {
     }
 }
 
+impl Lerpable for [f32; 2] {
+    fn lerp(&self, b: Self, t: f32) -> Self {
+        [
+            self[0].lerp(b[0], t),
+            self[1].lerp(b[1], t)
+        ]
+    }
+}
+
 impl Lerpable for nalgebra::Vector3<f32> {
     fn lerp(&self, b: Self, t: f32) -> Self {
         self + (b - self) * t

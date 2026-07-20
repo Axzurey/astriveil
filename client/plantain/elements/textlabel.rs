@@ -3,7 +3,7 @@ use nalgebra::Vector2;
 use wgpu::{RenderPass, util::DeviceExt};
 use winit::{event::{ElementState, MouseButton}, keyboard::{Key, NamedKey}};
 use getset::{Getters, MutGetters, Setters, WithSetters};
-use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
+use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Padding, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 
 #[derive(Getters, Setters, WithSetters, MutGetters)]
 pub struct TextLabel {
@@ -19,6 +19,8 @@ pub struct TextLabel {
     text_align_x: Align,
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     text_align_y: Align,
+    #[getset(get = "pub", set = "pub", get_mut = "pub")]
+    padding: Padding,
     text: String,
     buffer: Buffer
 }
@@ -36,6 +38,7 @@ impl TextLabel {
             style: ElementStyle::default(),
             hover_style: ElementStyle::default(),
             focus_style: ElementStyle::default(),
+            padding: Padding::default(),
             text_size: 12.,
             line_height: 14.,
             text_align_y: Align::Center,
@@ -82,7 +85,6 @@ impl TextLabel {
         (vertex_buffer, index_buffer, index_length)
     }
 
-    // set buffers and draw a rect
     fn draw_rect(render_pass: &mut RenderPass, vertex_buffer: &wgpu::Buffer, index_buffer: &wgpu::Buffer, index_length: usize) {
         render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
@@ -91,13 +93,9 @@ impl TextLabel {
 }
 
 impl InputElement for TextLabel {
-    fn key_event(&mut self, event: &winit::event::KeyEvent, draw_info: DrawInfo, font_system: &mut FontSystem) -> super::element::EventProcessResult {
+    fn key_event(&mut self, event: &winit::event::KeyEvent, draw_info: DrawInfo, _font_system: &mut FontSystem) -> super::element::EventProcessResult {
         if !draw_info.is_focused || event.state != ElementState::Pressed {
             return super::element::EventProcessResult::Nothing;
-        }
-
-        match event.logical_key {
-            _ => {}
         }
 
         super::element::EventProcessResult::Nothing
@@ -154,46 +152,58 @@ impl UiElement for TextLabel {
         Some(self)
     }
 
-    fn draw<'a>(&'a mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
-        let style = self.get_style(drawinfo);
-        let abs_size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
-        let abs_pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, abs_size);
+    fn draw<'a>(&'a mut self, device: &wgpu::Device, _queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
+        let pad_left = self.padding.left();
+        let pad_right = self.padding.right();
+        let pad_top = self.padding.top();
+        let pad_bottom = self.padding.bottom();
 
-        // draw background rect
+        let (abs_pos, abs_size, bg_color, fg_color, rotation, corner_radius, border_thickness, border_color) = {
+            let style = self.get_style(drawinfo);
+            let size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
+            let pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, size);
+            (pos, size, *style.background_color.get(), *style.color.get(), *style.rotation.get(), *style.corner_radius.get(), *style.border_thickness.get(), *style.border_color.get())
+        };
+
+        let inner_width = (abs_size[0] - pad_left - pad_right).max(0.0);
+        let inner_height = (abs_size[1] - pad_top - pad_bottom).max(0.0);
+
+        let content_pos = [
+            abs_pos[0] + pad_left,
+            abs_pos[1] + pad_top,
+        ];
+
         let (vb, ib, il) = Self::create_gpu_rect(
             device, &abs_pos, &abs_size,
-            &style.background_color.get(), &style.color.get(),
-            *style.rotation.get(), &style.corner_radius.get(), *style.border_thickness.get()
+            &bg_color, &border_color,
+            rotation, &corner_radius, border_thickness
         );
 
-        let text_col = style.color.get().map(|v| (v * 255.0) as u8);
+        let text_col = fg_color.map(|v| (v * 255.0) as u8);
 
-        let (text_start, text_end) = match self.text_align_y {
-            Align::Center => (
-                [abs_pos[0], abs_pos[1] + ((abs_size[1] - self.text_size) / 2.0)],
-                [abs_pos[0] + abs_size[0], abs_pos[1] + abs_size[1] - ((abs_size[1] - self.text_size) / 2.0)]
-            ),
-            _ => (abs_pos, [abs_pos[0] + abs_size[0], abs_pos[1] + abs_size[1]])
+        let text_top = match self.text_align_y {
+            Align::Center => content_pos[1] + ((inner_height - self.text_size) / 2.0),
+            _ => content_pos[1],
         };
 
         render_pass.set_pipeline(pipeline_refs.color_pipeline);
         Self::draw_rect(render_pass, &vb, &ib, il);
 
         let buff = &mut self.buffer;
-        buff.set_size(pipeline_refs.font_system, Some(abs_size[0]), Some(abs_size[1]));
+        buff.set_size(pipeline_refs.font_system, Some(inner_width), Some(inner_height));
         buff.set_metrics(pipeline_refs.font_system, Metrics::new(self.text_size, self.line_height));
-        buff.set_text(pipeline_refs.font_system, &self.text, &Attrs::new(), glyphon::Shaping::Advanced, Some(Align::Left));
+        buff.set_text(pipeline_refs.font_system, &self.text, &Attrs::new(), glyphon::Shaping::Advanced, Some(self.text_align_x));
 
         let text_area = TextArea {
             buffer: buff,
-            left: text_start[0],
-            top: text_start[1],
+            left: content_pos[0],
+            top: text_top,
             scale: 1.,
             bounds: TextBounds {
-                left: text_start[0] as i32,
-                top: text_start[1] as i32,
-                right: text_end[0] as i32,
-                bottom: text_end[1] as i32
+                left: content_pos[0] as i32,
+                top: content_pos[1] as i32,
+                right: (content_pos[0] + inner_width) as i32,
+                bottom: (content_pos[1] + inner_height) as i32,
             },
             default_color: Color::rgba(text_col[0], text_col[1], text_col[2], text_col[3]),
             custom_glyphs: &[]

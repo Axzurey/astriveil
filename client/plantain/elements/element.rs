@@ -126,7 +126,11 @@ pub struct ElementStyle {
     pub background_color: DynValue<[f32; 4]>,
     pub border_color: DynValue<[f32; 4]>,
     pub border_thickness: DynValue<f32>,
-    pub corner_radius: DynValue<[f32; 4]>
+    pub corner_radius: DynValue<[f32; 4]>,
+    pub shadow_color: DynValue<[f32; 4]>,
+    pub shadow_offset: DynValue<[f32; 2]>,
+    pub blur_radius: DynValue<f32>,
+
 }
 
 impl Default for ElementStyle {
@@ -142,16 +146,60 @@ impl Default for ElementStyle {
             background_color: DynValue::new([0.1, 0.5, 0.1, 1.0]),
             border_thickness: DynValue::new(5.0),
             border_color: DynValue::new([0.0, 0.0, 0.0, 1.0]),
-            corner_radius: DynValue::new([4.0, 4.0, 4.0, 4.0])
+            corner_radius: DynValue::new([4.0, 4.0, 4.0, 4.0]),
+            shadow_color: DynValue::new([0., 0., 0., 1.]),
+            shadow_offset: DynValue::new([10., 10.]),
+            blur_radius: DynValue::new(10.)
         }
     }
 }
 
-#[derive(Default)]
-pub struct Style {
-    pub normal: ElementStyle,
-    pub hovered: ElementStyle,
-    pub click: ElementStyle
+#[derive(Clone, Copy)]
+pub struct Padding {
+    padding: [f32; 4]
+}
+
+impl Default for Padding {
+    fn default() -> Self {
+        Self {
+            padding: [5., 5., 5., 5.]
+        }
+    }
+}
+
+impl Padding {
+    pub fn new(padding: [f32; 4]) -> Self {
+        Self {
+            padding
+        }
+    }
+    pub fn set_top(&mut self, p: f32) {
+        self.padding[0] = p;
+    }
+    pub fn set_right(&mut self, p: f32) {
+        self.padding[1] = p;
+    }
+    pub fn set_bottom(&mut self, p: f32) {
+        self.padding[2] = p;
+    }
+    pub fn set_left(&mut self, p: f32) {
+        self.padding[3] = p;
+    }
+    pub fn get_padding(&self) -> &[f32; 4] {
+        &self.padding
+    }
+    pub fn top(&self) -> f32 {
+        self.padding[0]
+    }
+    pub fn right(&self) -> f32 {
+        self.padding[1]
+    }
+    pub fn bottom(&self) -> f32 {
+        self.padding[2]
+    }
+    pub fn left(&self) -> f32 {
+        self.padding[3]
+    }
 }
 
 pub fn convert_01_to_color(n: &[f32; 4]) -> Color {

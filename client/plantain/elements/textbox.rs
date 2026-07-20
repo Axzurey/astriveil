@@ -3,7 +3,7 @@ use nalgebra::Vector2;
 use wgpu::{RenderPass, util::DeviceExt};
 use winit::{event::{ElementState, MouseButton}, keyboard::{Key, NamedKey}};
 use getset::{Getters, MutGetters, Setters, WithSetters};
-use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
+use crate::plantain::{elements::{element::{ElementStyle, EventProcessResult, InputElement, Padding, Timer, UiElement, is_point_in_rect}, screen::{self, DrawInfo, UiLayer}}, render_queue::PipelineRefs, vertices::ui_vertex::UiVertex};
 
 #[derive(Getters, Setters, WithSetters, MutGetters)]
 pub struct TextBox {
@@ -23,7 +23,8 @@ pub struct TextBox {
     text_align_x: Align,
     #[getset(get = "pub", set = "pub", get_mut = "pub")]
     text_align_y: Align,
-    //if only i knew about editor earlier. it would've saved me hours upon hours of pain
+    #[getset(get = "pub", set = "pub", get_mut = "pub")]
+    padding: Padding,
     editor: Editor<'static>,
     multiline: bool
 }
@@ -42,6 +43,7 @@ impl TextBox {
             style: ElementStyle::default(),
             hover_style: ElementStyle::default(),
             focus_style: ElementStyle::default(),
+            padding: Padding::default(),
             max_text_length: usize::MAX,
             text_size: 12.,
             line_height: 14.,
@@ -85,18 +87,18 @@ impl TextBox {
         (vertex_buffer, index_buffer, index_length)
     }
 
-    fn get_cursor_offset_for_singleline(&self, abs_size: [f32; 2]) -> f32 {
-        let (cx, cy, ch) = self.get_cursor_info();
+    fn get_cursor_offset_for_singleline(&self, inner_width: f32) -> f32 {
+        let (cx, _cy, _ch) = self.get_cursor_info();
         
-        if cx > abs_size[0] - 4.0 {
-            abs_size[0] - cx - 4.0
+        if cx > inner_width - 4.0 {
+            inner_width - cx - 4.0
         }
         else {
             0.0
         }
     }
 
-    //x-offset, y-offset, y-size
+    // x-offset, y-offset, height
     fn get_cursor_info(&self) -> (f32, f32, f32) {
         let (cursorx, cursory) = self.editor.cursor_position().unwrap_or((0, 0));
         let height = self.text_size;
@@ -104,7 +106,6 @@ impl TextBox {
         (cursorx as f32, cursory as f32, height)
     }
 
-    // set buffers and draw a rect
     fn draw_rect(render_pass: &mut RenderPass, vertex_buffer: &wgpu::Buffer, index_buffer: &wgpu::Buffer, index_length: usize) {
         render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
@@ -139,7 +140,6 @@ impl InputElement for TextBox {
                     let printable: String = text.chars().filter(|c| !c.is_control()).collect();
                     for ch in printable.chars() {
                         self.editor.action(font_system, glyphon::Action::Insert(ch));
-                        
                     }
                     return super::element::EventProcessResult::Sink;
                 }
@@ -147,6 +147,7 @@ impl InputElement for TextBox {
             }
         }
     }
+
     fn mouse_move(&mut self, mouse_pos: &Vector2<f32>, screen_dims: [f32; 2], draw_info: DrawInfo) -> super::element::EventProcessResult {
         let is_hovered = draw_info.is_hovered;
         let style = self.get_style(&draw_info);
@@ -171,7 +172,6 @@ impl InputElement for TextBox {
             EventProcessResult::Nothing
         }
     }
-
 
     fn mouse_event(&mut self, button: &winit::event::MouseButton, state: &winit::event::ElementState, draw_info: DrawInfo, screen_dims: [f32; 2], mouse_pos: &Vector2<f32>) -> super::element::EventProcessResult {
         let style = self.get_style(&draw_info);
@@ -201,10 +201,26 @@ impl UiElement for TextBox {
         Some(self)
     }
 
-    fn draw<'a>(&'a mut self, device: &wgpu::Device, queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
-        let style = self.get_style(drawinfo);
-        let abs_size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
-        let abs_pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, abs_size);
+    fn draw<'a>(&'a mut self, device: &wgpu::Device, _queue: &wgpu::Queue, render_pass: &mut RenderPass, pipeline_refs: &mut PipelineRefs, drawinfo: &DrawInfo, text_areas: &mut Vec<TextArea<'a>>) {
+        let pad_left = self.padding.left();
+        let pad_right = self.padding.right();
+        let pad_top = self.padding.top();
+        let pad_bottom = self.padding.bottom();
+
+        let (abs_pos, abs_size, bg_color, fg_color, rotation, corner_radius, border_thickness, border_color) = {
+            let style = self.get_style(drawinfo);
+            let size = style.size.get().calculate_absolute(pipeline_refs.screen_dims);
+            let pos = style.position.get().calculate_absolute_anchored(pipeline_refs.screen_dims, style.anchor_point, size);
+            (pos, size, *style.background_color.get(), *style.color.get(), *style.rotation.get(), *style.corner_radius.get(), *style.border_thickness.get(), *style.border_color.get())
+        };
+
+        let inner_width = (abs_size[0] - pad_left - pad_right).max(0.0);
+        let inner_height = (abs_size[1] - pad_top - pad_bottom).max(0.0);
+
+        let content_pos = [
+            abs_pos[0] + pad_left,
+            abs_pos[1] + pad_top,
+        ];
 
         {
             let buff = match self.editor.buffer_ref_mut() {
@@ -212,30 +228,26 @@ impl UiElement for TextBox {
                 BufferRef::Borrowed(_) => unreachable!(),
                 BufferRef::Owned(u) => u
             };
-            buff.set_wrap(pipeline_refs.font_system, if self.multiline {glyphon::Wrap::WordOrGlyph} else {glyphon::Wrap::None});
-            buff.set_size(pipeline_refs.font_system, Some(abs_size[0]), Some(abs_size[1]));
+            buff.set_wrap(pipeline_refs.font_system, if self.multiline { glyphon::Wrap::WordOrGlyph } else { glyphon::Wrap::None });
+            buff.set_size(pipeline_refs.font_system, Some(inner_width), Some(inner_height));
             buff.set_metrics(pipeline_refs.font_system, Metrics::new(self.text_size, self.line_height));
         }
         self.editor.shape_as_needed(pipeline_refs.font_system, false);
 
-        let style = self.get_style(drawinfo);
         let (vb, ib, il) = Self::create_gpu_rect(
             device, &abs_pos, &abs_size,
-            &style.background_color.get(), &style.color.get(),
-            *style.rotation.get(), &style.corner_radius.get(), *style.border_thickness.get()
+            &bg_color, &border_color,
+            rotation, &corner_radius, border_thickness
         );
 
-        let text_col = style.color.get().map(|v| (v * 255.0) as u8);
+        let text_col = fg_color.map(|v| (v * 255.0) as u8);
 
-        let (text_start, text_end) = match self.text_align_y {
-            Align::Center => (
-                [abs_pos[0], abs_pos[1] + ((abs_size[1] - self.text_size) / 2.0)],
-                [abs_pos[0] + abs_size[0], abs_pos[1] + abs_size[1] - ((abs_size[1] - self.text_size) / 2.0)]
-            ),
-            _ => (abs_pos, [abs_pos[0] + abs_size[0], abs_pos[1] + abs_size[1]])
+        let text_top = match self.text_align_y {
+            Align::Center => content_pos[1] + ((inner_height - self.text_size) / 2.0),
+            _ => content_pos[1],
         };
 
-        let offset_x = self.get_cursor_offset_for_singleline(abs_size);
+        let offset_x = self.get_cursor_offset_for_singleline(inner_width);
 
         render_pass.set_pipeline(pipeline_refs.color_pipeline);
         Self::draw_rect(render_pass, &vb, &ib, il);
@@ -248,8 +260,8 @@ impl UiElement for TextBox {
             let (cx, cy, csize) = self.get_cursor_info();
 
             let position = [
-                abs_pos[0] + cx + if self.multiline {0.0} else {offset_x},
-                text_start[1] + cy
+                content_pos[0] + cx + if self.multiline { 0.0 } else { offset_x },
+                text_top + cy
             ];
             let size = [3.0, csize];
 
@@ -268,16 +280,16 @@ impl UiElement for TextBox {
         };
 
         let bounds = TextBounds {
-            left: abs_pos[0] as i32,
-            top: abs_pos[1] as i32,
-            right: (abs_pos[0] + abs_size[0]) as i32,
-            bottom: (abs_pos[1] + abs_size[1]) as i32
+            left: content_pos[0] as i32,
+            top: content_pos[1] as i32,
+            right: (content_pos[0] + inner_width) as i32,
+            bottom: (content_pos[1] + inner_height) as i32,
         };
 
         let text_area = TextArea {
             buffer: buff,
-            left: text_start[0] + if self.multiline {0.0} else {offset_x},
-            top: text_start[1],
+            left: content_pos[0] + if self.multiline { 0.0 } else { offset_x },
+            top: text_top,
             scale: 1.,
             bounds,
             default_color: Color::rgba(text_col[0], text_col[1], text_col[2], text_col[3]),

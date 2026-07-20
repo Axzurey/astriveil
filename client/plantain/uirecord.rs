@@ -1,4 +1,4 @@
-use crate::plantain::{elements::{element::{DimD2, ElementStyle, UiElement}, screen::{Screen, UiID, UiLayer}, text_button::TextButton, textbox::TextBox}, render_queue::UiRenderQueue};
+use crate::plantain::{elements::{element::{DimD2, ElementStyle, UiElement}, screen::{Screen, UiID, UiLayer}, textbutton::TextButton, textbox::TextBox}, render_queue::UiRenderQueue};
 
 enum UIScreenState {
     None,
@@ -16,7 +16,7 @@ pub struct UiRecord {
 fn create_main_menu_state(ui_renderqueue: &mut UiRenderQueue, screen: &mut Screen) -> UIScreenState {
     let mut textbox = TextBox::new(&mut ui_renderqueue.font_system);
     textbox.set_layer(UiLayer::Menu);
-    textbox.style = ElementStyle {
+    textbox.set_base_style(ElementStyle {
         background_color: [0.13, 0.13, 0.16, 1.0].into(),
         color: [0.4, 0.4, 0.46, 1.0].into(),
         corner_radius: [8., 8., 8., 8.].into(),
@@ -24,7 +24,7 @@ fn create_main_menu_state(ui_renderqueue: &mut UiRenderQueue, screen: &mut Scree
         position: DimD2::new(0.5, 0.5, -56.0, 0.0).into(),
         size: DimD2::from_offset(320., 54.).into(),
         ..Default::default()
-    };
+    });
     textbox.hover_style = ElementStyle {
         background_color: [0.17, 0.17, 0.21, 1.0].into(),
         color: [0.55, 0.55, 0.62, 1.0].into(),
@@ -42,7 +42,7 @@ fn create_main_menu_state(ui_renderqueue: &mut UiRenderQueue, screen: &mut Scree
     let mut button = TextButton::new(&mut ui_renderqueue.font_system);
     button.set_text("Connect");
     button.set_layer(UiLayer::Menu);
-    button.style = ElementStyle {
+    button.set_base_style(ElementStyle {
         background_color: [0.36, 0.55, 0.95, 1.0].into(),
         color: [1.0, 1.0, 1.0, 1.0].into(),
         border_thickness: 0.0.into(),
@@ -50,7 +50,7 @@ fn create_main_menu_state(ui_renderqueue: &mut UiRenderQueue, screen: &mut Scree
         size: DimD2::from_offset(100., 54.).into(),
         position: DimD2::new(0.5, 0.5, 166.0, 0.0).into(),
         ..Default::default()
-    };
+    });
     button.hover_style = ElementStyle {
         background_color: [0.44, 0.62, 1.0, 1.0].into(),
         color: [1.0, 1.0, 1.0, 1.0].into(),
