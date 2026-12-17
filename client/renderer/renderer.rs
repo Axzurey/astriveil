@@ -143,9 +143,7 @@ impl Renderer {
                 view: output_view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.1, g: 0.1, b: 0.1, a: 1.0
-                    }),
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store
                 },
                 depth_slice: None
@@ -187,8 +185,8 @@ impl Renderer {
 
             for mesh in &model.meshes {
                 let material_name = match mesh {
-                    Mesh::Skinned(v) => &v.material_name,
-                    Mesh::Static(v) => &v.material_name,
+                    Mesh::Skinned(v) => &v.material_handle,
+                    Mesh::Static(v) => &v.material_handle,
                 };
                 
 

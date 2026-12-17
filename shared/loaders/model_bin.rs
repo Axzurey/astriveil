@@ -5,9 +5,7 @@ use serde::Deserialize;
 use wgpu::{ShaderStages, util::DeviceExt};
 
 use crate::loaders::{
-    animator::{AnimationChannel, AnimationClip, Keyframe, Transform},
-    modelvertex::{ModelVertexSkinned, ModelVertexUnSkinned},
-    texture_bin::TextureBin,
+    animator::{AnimationChannel, AnimationClip, Keyframe, Transform}, modelvertex::{ModelVertexSkinned, ModelVertexUnSkinned}, texture_bin::{FreeTextureHandle, TextureBin},
 };
 
 pub struct SkeletonBuffer {
@@ -18,14 +16,14 @@ pub struct SkinnedMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
-    pub material_name: String,
+    pub material_handle: FreeTextureHandle,
 }
 
 pub struct UnSkinnedMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
-    pub material_name: String,
+    pub material_handle: FreeTextureHandle,
 }
 
 pub enum Mesh {
@@ -234,7 +232,7 @@ impl ModelBin {
                         vertex_buffer: v_buff,
                         index_buffer: i_buff,
                         index_count: indices.len() as u32,
-                        material_name,
+                        material_handle: texture_bin.get_free_texture_handle(&material_name),
                     })
                 }
                 else {

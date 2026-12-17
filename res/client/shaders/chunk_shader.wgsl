@@ -89,10 +89,10 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) tex_coords: vec2<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) diffuse_texture_index: u32,
-    @location(3) normal_texture_index: u32,
-    @location(4) emissive_texture_index: u32,
-    @location(5) illumination: u32,
+    @location(2) @interpolate(flat) diffuse_texture_index: u32,
+    @location(3) @interpolate(flat) normal_texture_index: u32,
+    @location(4) @interpolate(flat) emissive_texture_index: u32,
+    @location(5) @interpolate(flat) illumination: u32,
     @location(6) worldpos: vec3<f32>
 };
 

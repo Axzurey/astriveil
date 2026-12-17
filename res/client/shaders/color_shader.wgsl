@@ -61,18 +61,21 @@ fn rounded(position: vec2<f32>, half_size: vec2<f32>, corners: vec4<f32>) -> f32
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let local_pos = (in.tex_coords - 0.5) * in.size;
+    let half_size = in.size / 2.0;
+
+    var d: f32;
     if length(in.corner_radius) > 0.0 {
-        let local_pos = (in.tex_coords - 0.5) * in.size;
-        let d = rounded(local_pos, in.size / 2.0, in.corner_radius);
-        let aa = fwidth(d);
-        
-        let outer_alpha = smoothstep(0.0, -aa, d);
-        let inner_alpha = smoothstep(0.0, -aa, d + in.border_thickness);
-        
-        let mixed_color = mix(in.border_color, in.color, inner_alpha);
-        return vec4(mixed_color.rgb, mixed_color.a * outer_alpha);
+        d = rounded(local_pos, half_size, in.corner_radius);
+    } else {
+        let q = abs(local_pos) - half_size;
+        d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
     }
-    else {
-        return vec4(in.color);
-    }
+
+    let aa = fwidth(d);
+    let outer_alpha = smoothstep(0.0, -aa, d);
+    let inner_alpha = smoothstep(0.0, -aa, d + in.border_thickness);
+    let mixed_color = mix(in.border_color, in.color, inner_alpha);
+
+    return vec4(mixed_color.rgb, mixed_color.a * outer_alpha);
 }

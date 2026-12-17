@@ -50,8 +50,12 @@ pub struct TextureBin {
     pub format: wgpu::TextureFormat,
 
     pub free_texture_bindgroup_layout: wgpu::BindGroupLayout,
-    free_textures: HashMap<String, FreeTexture>
+    free_texture_lookup: HashMap<String, usize>,
+    free_textures: Vec<FreeTexture>
 }
+
+#[derive(Clone)]
+pub struct FreeTextureHandle(usize);
 
 impl TextureBin {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -159,18 +163,27 @@ impl TextureBin {
             block_texture_bindgroup,
             format,
             free_texture_bindgroup_layout,
-            free_textures: HashMap::new()
+            free_texture_lookup: HashMap::new(),
+            free_textures: Vec::new()
         }
     }
     /**
      * panics if there is no such texture
      */
+
+    pub fn get_free_texture(&self, handle: &FreeTextureHandle) -> &FreeTexture {
+        self.free_textures.get(handle.0).expect(&format!("Texture at index {} does not exist", handle.0))
+    }
+    pub fn get_free_texture_handle(&self, name: &str) -> FreeTextureHandle {
+        FreeTextureHandle(*self.free_texture_lookup.get(name).expect(&format!("Texture '{}' does not exist", name)))
+    }
+
     pub fn get_texture_index_by_name_block(&self, name: &str) -> u32 {
         *self.block_texture_lookup_map.get(name).unwrap()
     }
-    pub fn get_free_texture(&self, name: &str) -> &FreeTexture {
-        self.free_textures.get(name).expect(&format!("Texture {} does not exist", name))
-    }
+    // pub fn get_free_texture(&self, name: &str) -> &FreeTexture {
+    //     self.free_textures.get(name).expect(&format!("Texture {} does not exist", name))
+    // }
     pub fn add_texture_free(
         &mut self,
         name: String,
@@ -181,8 +194,9 @@ impl TextureBin {
         width: u32,
         height: u32
     ) {
-        if self.free_textures.contains_key(&name) {
-            println!("{}", format!("[Warning] Texture {} already exists", name));
+        if self.free_texture_lookup.contains_key(&name) {
+            println!("{}", format!("[Warning] Texture {} already exists, skipping.", name));
+            return
         }
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -243,7 +257,8 @@ impl TextureBin {
             },
         );
 
-        self.free_textures.insert(name, FreeTexture { texture, sampler, view, bindgroup: bg });
+        self.free_texture_lookup.insert(name, self.free_textures.len());
+        self.free_textures.push(FreeTexture { texture, sampler, view, bindgroup: bg });
     }
     pub fn add_texture_block(&mut self, name: String, queue: &wgpu::Queue, data: &[u8]) {
         self.block_texture_lookup_map.insert(name, self.next_free_layer);
@@ -295,5 +310,13 @@ impl TextureBin {
             self.add_texture_block(def.name.clone(), queue, data);
         }
         queue.submit(std::iter::once(encoder.finish()));
+    }
+    pub fn load_textures_free(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut texture_path = env::current_dir().unwrap();
+        texture_path.push(&format!("res/client/textures/{}", "dirt.png"));
+
+        let data = &load_binary_sync(texture_path.to_str().unwrap()).unwrap();
+
+        self.add_texture_free("dirt".into(), device, queue, data, wgpu::FilterMode::Linear, 16, 16);
     }
 }

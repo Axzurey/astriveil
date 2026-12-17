@@ -70,7 +70,7 @@ impl World {
         encoder: &mut wgpu::CommandEncoder, bindgroups: &GameBindgroups, camera: &Camera, 
         model_bin: &ModelBin, entity_bin: &mut EntityBin
     ) {
-        //renderer.render_chunks(device, queue, output_texture, output_view, encoder, camera, bindgroups, &self.chunk_data);
+        renderer.render_chunks(device, queue, output_texture, output_view, encoder, camera, bindgroups, &self.chunk_data);
         renderer.render_entities(device, queue, dt, output_texture, output_view, encoder, camera, bindgroups, model_bin, entity_bin);
     }
 }

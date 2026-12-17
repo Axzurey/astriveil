@@ -40,7 +40,7 @@ pub fn create_terrain_pipeline(device: &wgpu::Device, queue: &wgpu::Queue, bindg
             module: &world_shader,
             entry_point: Some("vs_main"),
             compilation_options: PipelineCompilationOptions::default(),
-            buffers: &[SurfaceVertex::desc(), ChunkDataVertex::desc()]
+            buffers: &[Some(SurfaceVertex::desc()), Some(ChunkDataVertex::desc())]
         },
         fragment: Some(wgpu::FragmentState {
             module: &world_shader,

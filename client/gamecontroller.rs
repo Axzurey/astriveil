@@ -2,41 +2,10 @@ use std::sync::Arc;
 
 use nalgebra::{Point3, Vector2};
 use shared::{loaders::{model_bin::ModelBin, texture_bin::TextureBin}, world::entities::zimzam::ZimZam};
-use wgpu::{BackendOptions, CurrentSurfaceTexture, MemoryBudgetThresholds, TextureFormat};
+use wgpu::{BackendOptions, CurrentSurfaceTexture, MemoryBudgetThresholds, SurfaceColorSpace, TextureFormat};
 use winit::{dpi::PhysicalSize, event::{ElementState, KeyEvent, MouseButton}, keyboard::PhysicalKey};
 
-use crate::{gameloop::{entitybin::EntityBin, world::World}, nominal::camera::Camera, plantain::{elements::{element::{DimD2, UiElement}, frame::Frame, imageframe::ImageFrame, screen::{Screen, UiEvent, UiLayer}, textbutton::TextButton, textbox::TextBox, textlabel::TextLabel}, render_queue::{UiLayouts, UiRenderQueue}, uirecord::UiRecord}, renderer::renderer::Renderer};
-
-struct WorldState {
-    pub world: World,
-    pub camera: Camera,
-    pub entity_bin: EntityBin
-}
-
-enum GameState {
-    MainMenu,
-    WorldSelect,
-    InWorld(WorldState)
-}
-
-impl GameState {
-    pub fn join_new_world(aspect_ratio: f32, fov: f32, device: &wgpu::Device, layout: &wgpu::BindGroupLayout, texture_bin: &TextureBin, model_bin: &ModelBin) -> Self {
-        let world = World::create_new(device, texture_bin);
-        let camera = Camera::new(Point3::new(15., 100., 0.), 0., 0., aspect_ratio, fov, device, layout);
-
-        let mut entity_bin = EntityBin::new();
-
-        let zim = ZimZam::new(device, model_bin, "zimzam".to_string());
-
-        entity_bin.add_entity(zim);
-
-        GameState::InWorld(WorldState {
-            world,
-            camera,
-            entity_bin
-        })
-    }
-}
+use crate::{gameloop::{entitybin::EntityBin, gamestate::{GameState, UIElementEvent}, world::World}, nominal::camera::Camera, renderer::renderer::Renderer, ui::{components::element::ElementEvent, state::UIState}};
 
 pub struct GameBindgroups {
     pub texture_bin: TextureBin,
@@ -53,11 +22,10 @@ pub struct GameController<'a> {
     window_size: winit::dpi::PhysicalSize<u32>,
     surface_format: wgpu::TextureFormat,
     game_bindgroups: GameBindgroups,
-    ui_renderqueue: UiRenderQueue,
-    ui_screen: Screen,
+    uistate: UIState<UIElementEvent>,
     model_bin: ModelBin,
     mouse_position: Vector2<f32>,
-    ui_record: UiRecord
+    pub modifiers: winit::keyboard::ModifiersState
 }
 
 impl<'a> GameController<'a> {
@@ -75,7 +43,8 @@ impl<'a> GameController<'a> {
         let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
-            force_fallback_adapter: false
+            force_fallback_adapter: false,
+            apply_limit_buckets: false
         }).await.unwrap();
 
         let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
@@ -96,7 +65,12 @@ impl<'a> GameController<'a> {
 
         let surface_capabilities = surface.get_capabilities(&adapter);
 
-        let surface_format = TextureFormat::Rgba8UnormSrgb; //make this more robust.
+        let surface_caps = surface.get_capabilities(&adapter);
+
+        let surface_format = surface_caps.formats.iter()
+            .find(|f| !f.is_srgb())
+            .copied()
+            .unwrap_or(surface_caps.formats[0]);
 
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
@@ -106,13 +80,15 @@ impl<'a> GameController<'a> {
             present_mode: surface_capabilities.present_modes[0],
             alpha_mode: surface_capabilities.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2
+            desired_maximum_frame_latency: 2,
+            color_space: SurfaceColorSpace::Auto
         };
 
         surface.configure(&device, &surface_config);
 
         let mut texture_bin = TextureBin::new(&device, surface_format);
         texture_bin.load_textures_world(&device, &queue, surface_format);
+        texture_bin.load_textures_free(&device, &queue);
 
         let mut model_bin = ModelBin::new(&device);
         model_bin.load_models(&device, &queue, surface_format, &mut texture_bin);
@@ -142,18 +118,9 @@ impl<'a> GameController<'a> {
             }
         };
 
-        let game_state = GameState::join_new_world(size.width as f32 / size.height as f32, 70., &device, &game_bindgroups.camera_layout, &game_bindgroups.texture_bin, &model_bin);
+        let mut uistate = UIState::new(&device, &queue, surface_format, [size.width as f32, size.height as f32]);
 
-        let mut ui_screen = Screen::new(&device, size.width, size.height);
-
-        let uilayouts = UiLayouts {
-            camera_layout: &ui_screen.cam_bgl,
-            block_texture_bindgroup_layout: &game_bindgroups.texture_bin.block_texture_bindgroup_layout
-        };
-
-        let mut ui_renderqueue = UiRenderQueue::new(&device, &queue, uilayouts, surface_format);
-
-        let record = UiRecord::new(&mut ui_renderqueue, &mut ui_screen);
+        let game_state = GameState::join_new_world(size.width as f32 / size.height as f32, 70., &device, &game_bindgroups.camera_layout, &game_bindgroups.texture_bin, &model_bin, &mut uistate);
 
         Self {
             game_state,
@@ -165,11 +132,10 @@ impl<'a> GameController<'a> {
             surface_format,
             window_size: size,
             game_bindgroups,
-            ui_renderqueue,
-            ui_screen,
+            uistate,
             model_bin,
             mouse_position: Vector2::identity(),
-            ui_record: record
+            modifiers: winit::keyboard::ModifiersState::default()
         }
     }
 
@@ -177,21 +143,7 @@ impl<'a> GameController<'a> {
         self.mouse_position = pos;
     }
 
-    pub fn handle_ui_events(&mut self) {
-        let events = self.ui_screen.get_events();
-
-        while events.len() > 0 {
-            match events.pop_back().unwrap() {
-                UiEvent::LeftClick(u) => {
-                    println!("Click");
-                },
-                _ => {}
-            }
-        }
-    }
-
     pub fn on_window_update(&mut self, dt: f32) {
-        self.handle_ui_events();
 
         let mut output = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Suboptimal(output) => {
@@ -221,26 +173,20 @@ impl<'a> GameController<'a> {
             label: Some("primary encoder")
         });
 
-        self.ui_screen.get_children_mut_of_type::<Frame>().for_each(|v| {
-            let rot = v.get_rotation() + 0.001;
-            v.set_rotation(rot);
-        });
-
         match &mut self.game_state {
             GameState::InWorld(worldstate) => {
                 worldstate.camera.update_camera(dt);
                 worldstate.camera.update_matrices(&self.queue);
-
                 worldstate.world.render_tick(&self.device, &self.queue, dt, &mut self.renderer, &mut output, &mut view, &mut encoder, &self.game_bindgroups, &worldstate.camera, &self.model_bin, &mut worldstate.entity_bin);
             },
             _ => {}
         }
 
-        self.ui_renderqueue.render(&self.device, &self.queue, &mut output, &mut view, &mut encoder, &mut self.ui_screen, &self.game_bindgroups, &self.mouse_position);
+        self.uistate.update();
+        self.uistate.render(&self.device, &self.queue, &mut output, &mut view, &mut encoder);
 
         self.queue.submit([encoder.finish()]);
-        output.present();
-        self.ui_renderqueue.atlas.trim();
+        self.queue.present(output);
     }
 
     pub fn on_window_resized(&mut self, new_size: PhysicalSize<u32>) {
@@ -250,7 +196,7 @@ impl<'a> GameController<'a> {
         self.surface.configure(&self.device, &self.surface_config);
 
         self.renderer.resize(new_size, &self.device);
-        self.ui_screen.update_dims(&self.queue, new_size.width, new_size.height);
+        self.uistate.handle_resize(&self.device, &self.queue, [new_size.width as f32, new_size.height as f32]);
 
         match &mut self.game_state {
             GameState::InWorld(worldstate) => {
@@ -264,7 +210,7 @@ impl<'a> GameController<'a> {
     }
 
     pub fn on_window_key_press(&mut self, event: KeyEvent) {
-        if self.ui_screen.key_event(&event, &mut self.ui_renderqueue.font_system) { //event consumed by ui
+        if self.uistate.handle_key_event(event.clone()) { //event consumed by ui
             return;
         }
         match &mut self.game_state {
@@ -278,13 +224,13 @@ impl<'a> GameController<'a> {
         }
     }
     pub fn on_window_mouse_event(&mut self, button: MouseButton, state: ElementState) {
-        if self.ui_screen.mouse_event(&button, &state, &self.mouse_position) { //event consumed by ui
+        if self.uistate.handle_mouse_event(state, button) { //event consumed by ui
             return;
         }
     }
     pub fn on_window_mouse_motion(&mut self, dx: f64, dy: f64) {
-        let consumed = self.ui_screen.mouse_motion(&self.mouse_position);
-        if consumed {return}
+        self.uistate.handle_mouse_move([self.mouse_position[0] as f32, self.mouse_position[1] as f32]);
+        
         match &mut self.game_state {
             GameState::InWorld(worldstate) => {
                 worldstate.camera.controller.process_mouse_input(dx, dy);

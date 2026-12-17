@@ -1,6 +1,10 @@
 > ui:
-> text overflow
 > icon buttons
+> text overflow
 > cursor changing
 > tooltips
 > ui shadows
+
+BUGS
+
+- Focus / Hover isn't dropped when clicking outside of button sometimes

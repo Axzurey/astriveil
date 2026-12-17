@@ -40,7 +40,7 @@ pub fn create_skinned_model_pipeline(device: &wgpu::Device, queue: &wgpu::Queue,
             module: &world_shader,
             entry_point: Some("vs_main"),
             compilation_options: PipelineCompilationOptions::default(),
-            buffers: &[ModelVertexSkinned::desc()]
+            buffers: &[Some(ModelVertexSkinned::desc())]
         },
         fragment: Some(wgpu::FragmentState {
             module: &world_shader,

@@ -3,7 +3,7 @@ use std::{sync::Arc, time::UNIX_EPOCH};
 use instant::Instant;
 use nalgebra::Vector2;
 use pollster::FutureExt;
-use winit::{application::ApplicationHandler, dpi::{PhysicalSize, Size}, event::WindowEvent, window::{Window, WindowAttributes}};
+use winit::{application::ApplicationHandler, dpi::{PhysicalSize, Size}, event::WindowEvent, window::{CursorGrabMode, Window, WindowAttributes}};
 
 use crate::gamecontroller::{self, GameController};
 
@@ -31,6 +31,7 @@ impl<'a> ApplicationHandler for ScreenDisplay<'a> {
         self.window = Some(Arc::new(event_loop.create_window(win_attr).unwrap()));
 
         let win = self.window.as_ref().unwrap().clone();
+        //win.set_cursor_grab(CursorGrabMode::Locked).unwrap();
     
         self.gamecontroller = Some(GameController::new(win.inner_size(), win).block_on());
     }
@@ -68,6 +69,10 @@ impl<'a> ApplicationHandler for ScreenDisplay<'a> {
             WindowEvent::CursorMoved { device_id, position } => {
                 let gamecontroller = self.gamecontroller.as_mut().unwrap();
                 gamecontroller.set_mouse_position(Vector2::new(position.x as f32, position.y as f32));
+            },
+            WindowEvent::ModifiersChanged(new_modifiers) => {
+                let gamecontroller = self.gamecontroller.as_mut().unwrap();
+                gamecontroller.modifiers = new_modifiers.state();
             }
             _ => ()
         }

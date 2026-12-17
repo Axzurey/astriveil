@@ -1,22 +1,23 @@
 struct VertexInput {
-    @location(0) color_mask: vec4<f32>,
-    @location(1) corner_radius: vec4<f32>,
-    @location(2) position: vec2<f32>,
-    @location(3) center: vec2<f32>,
-    @location(4) size: vec2<f32>,
-    @location(5) tex_coords: vec2<f32>,
-    @location(6) image_index: u32,
-    @location(7) rotation: f32
+    @location(0) color: vec4<f32>,
+    @location(1) border_color: vec4<f32>,
+    @location(2) corner_radius: vec4<f32>,
+    @location(3) position: vec2<f32>,
+    @location(4) center: vec2<f32>,
+    @location(5) size: vec2<f32>,
+    @location(6) tex_coords: vec2<f32>,
+    @location(7) rotation: f32,
+    @location(8) border_thickness: f32
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
-    @location(1) corner_radius: vec4<f32>,
-    @location(2) position: vec2<f32>,
+    @location(1) border_color: vec4<f32>,
+    @location(2) corner_radius: vec4<f32>,
     @location(3) tex_coords: vec2<f32>,
     @location(4) size: vec2<f32>,
-    @location(5) image_index: u32
+    @location(5) border_thickness: f32
 };
 
 @vertex
@@ -30,18 +31,19 @@ fn vs_main(vertex: VertexInput) -> VertexOutput {
         vertex.center.y + (vertex.position.x - vertex.center.x) * sin(rotation) + (vertex.position.y - vertex.center.y) * cos(rotation)
     );
 
-    vertex_output.color = vertex.color_mask;
+    vertex_output.color = vertex.color;
+    vertex_output.border_color = vertex.border_color;
     vertex_output.tex_coords = vertex.tex_coords;
     vertex_output.clip_position = camera.view_proj * vec4(rotated, 0.0, 1.0);
-    vertex_output.image_index = vertex.image_index;
     vertex_output.corner_radius = vertex.corner_radius;
     vertex_output.size = vertex.size;
+    vertex_output.border_thickness = vertex.border_thickness;
 
     return vertex_output;
 }
 
 @group(1) @binding(0)
-var textures: texture_2d_array<f32>;
+var tex: texture_2d<f32>;
 
 @group(1) @binding(1)
 var sample: sampler;
@@ -65,10 +67,19 @@ fn rounded(position: vec2<f32>, half_size: vec2<f32>, corners: vec4<f32>) -> f32
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let local_pos = (in.tex_coords - 0.5) * in.size;
+    let half_size = in.size / 2.0;
 
-    let d = rounded(local_pos, in.size / 2.0, in.corner_radius);
-    let aa = fwidth(d);
-    let alpha = smoothstep(0.0, -aa, d);
+    let d_outer = rounded(local_pos, half_size, in.corner_radius);
+    let aa = fwidth(d_outer);
+    let outer_alpha = smoothstep(0.0, -aa, d_outer);
 
-    return in.color * textureSample(textures, sample, in.tex_coords, in.image_index) * vec4(1.0, 1.0, 1.0, alpha);
+    let inner_corner_radius = max(in.corner_radius - in.border_thickness, vec4<f32>(0.0));
+    let d_inner = rounded(local_pos, half_size - in.border_thickness, inner_corner_radius);
+    let inner_alpha = smoothstep(0.0, -aa, d_inner);
+
+    let tex_color = textureSample(tex, sample, in.tex_coords);
+    let fill_color = in.color * tex_color;
+
+    let composited = mix(in.border_color, fill_color, inner_alpha);
+    return composited * vec4(1.0, 1.0, 1.0, outer_alpha);
 }

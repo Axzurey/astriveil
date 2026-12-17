@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum ClientToServerMessage {
     //requests that the server starts the connection process with the given username
     ConnectionStart(String),
@@ -14,7 +14,7 @@ pub enum ClientToServerMessage {
     },
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum ServerToClientMessage {
     ConnectionRequestRegister,
     ConnectionRequestLogin,
@@ -22,13 +22,13 @@ pub enum ServerToClientMessage {
     AccountLoginResult(AccountLoginResult)
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
 pub enum AccountLoginResult {
     OK,
     IncorrectCredentials
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum AccountCreationResult {
     OK,
     InvalidPassword,
